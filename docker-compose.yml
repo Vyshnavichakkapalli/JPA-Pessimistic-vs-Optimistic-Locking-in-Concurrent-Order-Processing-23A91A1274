@@ -1,0 +1,54 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: jpa-locking-db
+    environment:
+      - POSTGRES_USER=${SPRING_DATASOURCE_USERNAME:-user}
+      - POSTGRES_PASSWORD=${SPRING_DATASOURCE_PASSWORD:-password}
+      - POSTGRES_DB=orders_db
+    ports:
+      - '5432:5432'
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SPRING_DATASOURCE_USERNAME:-user} -d orders_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - jpa-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: jpa-locking-app
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - '${SERVER_PORT:-8080}:8080'
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/orders_db
+      - SPRING_DATASOURCE_USERNAME=${SPRING_DATASOURCE_USERNAME:-user}
+      - SPRING_DATASOURCE_PASSWORD=${SPRING_DATASOURCE_PASSWORD:-password}
+      - SERVER_PORT=${SERVER_PORT:-8080}
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - jpa-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+
+networks:
+  jpa-network:
+    driver: bridge
